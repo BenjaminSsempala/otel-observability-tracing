@@ -1,0 +1,64 @@
+# Jaeger v2 config for the lab. Jaeger v2 is built on the OpenTelemetry
+# Collector, so this file has the same shape: receivers -> processors ->
+# exporters, wired together under service.pipelines.
+#
+# Only what the lab needs is turned on: OTLP over HTTP in, in-memory storage,
+# and the UI. The extra receivers, sampling servers, debug pages and AI
+# endpoint from Jaeger's default config are left out.
+
+service:
+  extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+  telemetry:
+    logs:
+      level: info
+    # Jaeger's own metrics (spans received, dropped, etc.), for Prometheus later.
+    metrics:
+      level: basic
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+
+extensions:
+  jaeger_storage:
+    backends:
+      memory_store:
+        memory:
+          # Traces are lost on restart. The cap stops a load test from
+          # growing memory without limit; the oldest traces are dropped first.
+          max_traces: 10000
+
+  # The UI and its API.
+  jaeger_query:
+    storage:
+      traces: memory_store
+    http:
+      endpoint: 0.0.0.0:16686
+
+  # Used by the Docker healthcheck.
+  healthcheckv2:
+    use_v2: true
+    http:
+      endpoint: 0.0.0.0:13133
+
+receivers:
+  # The services send spans here as OTLP over HTTP (port 4318).
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Groups spans before writing them to storage.
+  batch:
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: memory_store

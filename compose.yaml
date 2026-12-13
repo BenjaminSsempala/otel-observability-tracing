@@ -5,8 +5,10 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       OTEL_SERVICE_NAME: project7-app
-      # console until Jaeger is added in step 4
-      OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-console}
+      # send spans to Jaeger over OTLP/HTTP (set OTEL_TRACES_EXPORTER=otlp,console to also print them)
+      OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-otlp}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       OTEL_METRICS_EXPORTER: none
       OTEL_LOGS_EXPORTER: none
       OTEL_NODE_RESOURCE_DETECTORS: env,host,os
@@ -15,6 +17,8 @@ services:
     depends_on:
       downstream-service:
         condition: service_healthy
+      jaeger:
+        condition: service_healthy
     restart: unless-stopped
 
   downstream-service:
@@ -22,8 +26,37 @@ services:
     # no ports: only reachable by the app on the compose network
     environment:
       OTEL_SERVICE_NAME: downstream-service
-      OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-console}
+      OTEL_TRACES_EXPORTER: ${OTEL_TRACES_EXPORTER:-otlp}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       OTEL_METRICS_EXPORTER: none
       OTEL_LOGS_EXPORTER: none
       OTEL_NODE_RESOURCE_DETECTORS: env,host,os
+    depends_on:
+      jaeger:
+        condition: service_healthy
+    restart: unless-stopped
+
+  jaeger:
+    # pinned version, not latest (2.23.0 = current release, Nov 2026)
+    image: jaegertracing/jaeger:2.23.0
+    command: ["--config", "/etc/jaeger/config.yaml"]
+    volumes:
+      - ./jaeger/config.yaml:/etc/jaeger/config.yaml:ro
+    ports:
+      # UI only, and only on this machine: the UI has no login
+      - "127.0.0.1:16686:16686"
+    # 4318 (OTLP in) and 8888 (Jaeger's own metrics) are not published:
+    # only other containers on the compose network can reach them
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/status"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
