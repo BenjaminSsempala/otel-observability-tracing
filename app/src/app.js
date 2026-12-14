@@ -1,9 +1,12 @@
 const express = require('express');
 
 const app = express();
-const client = require('prom-client');
+const client = require('@prometheus-io/client');
+const { trace, isSpanContextValid } = require('@opentelemetry/api');
 
-const register = new client.Registry();
+// OpenMetrics format, because the older Prometheus text format cannot carry
+// exemplars (the trace ID attached to a sample).
+const register = new client.Registry(client.Registry.OPENMETRICS_CONTENT_TYPE);
 
 client.collectDefaultMetrics({
   register,
@@ -14,6 +17,7 @@ const httpRequests = new client.Counter({
   help: 'Total HTTP requests',
   labelNames: ['method', 'route', 'status_code'],
   registers: [register],
+  enableExemplars: true,
 });
 
 const httpErrors = new client.Counter({
@@ -21,6 +25,7 @@ const httpErrors = new client.Counter({
   help: 'Total HTTP 5xx errors',
   labelNames: ['method', 'route', 'status_code'],
   registers: [register],
+  enableExemplars: true,
 });
 
 const httpDuration = new client.Histogram({
@@ -29,14 +34,32 @@ const httpDuration = new client.Histogram({
   labelNames: ['method', 'route'],
   buckets: [0.05, 0.1, 0.3, 0.5, 1, 2, 5],
   registers: [register],
+  enableExemplars: true,
 });
 
+// Trace ID of the request's span, as exemplar labels. undefined when there is
+// no valid trace (e.g. tests without the SDK): the client then records no
+// exemplar, whereas an empty object would print an empty "# {}" exemplar.
+function traceExemplar() {
+  const spanContext = trace.getActiveSpan()?.spanContext();
+  return spanContext && isSpanContextValid(spanContext)
+    ? { trace_id: spanContext.traceId }
+    : undefined;
+}
+
+// Prometheus scrapes and Docker health checks are not user traffic; counting
+// them would inflate the request rate and hide the real error rate.
+const UNCOUNTED_PATHS = new Set(['/metrics', '/health']);
+
 app.use((req, res, next) => {
-  if (req.path === '/metrics') {
+  if (UNCOUNTED_PATHS.has(req.path)) {
     return next();
   }
 
-  const end = httpDuration.startTimer();
+  // Read the trace ID now: the request's span is active here, but not
+  // necessarily inside the 'finish' callback below.
+  const exemplarLabels = traceExemplar();
+  const end = httpDuration.startTimer({}, exemplarLabels);
 
   res.on('finish', () => {
     const route = req.route?.path
@@ -49,10 +72,10 @@ app.use((req, res, next) => {
       status_code: String(res.statusCode),
     };
 
-    httpRequests.inc(labels);
+    httpRequests.inc({ labels, exemplarLabels });
 
     if (res.statusCode >= 500) {
-      httpErrors.inc(labels);
+      httpErrors.inc({ labels, exemplarLabels });
     }
 
     end({

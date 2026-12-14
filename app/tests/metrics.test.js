@@ -29,9 +29,41 @@ describe('application metrics', () => {
     const res = await request(app).get('/metrics');
 
     expect(res.status).toBe(200);
-    expect(res.headers['content-type']).toMatch(/^text\/plain/);
-    expect(res.text).toMatch(/^# TYPE http_errors_total counter$/m);
+    // OpenMetrics format: needed to carry exemplars. Counter families are
+    // named without _total in TYPE lines; the samples keep _total.
+    expect(res.headers['content-type']).toMatch(/^application\/openmetrics-text/);
+    expect(res.text).toMatch(/^# TYPE http_errors counter$/m);
+    expect(res.text).toMatch(/^# EOF$/m);
     expect(res.text).not.toMatch(/^http_errors_total\{/m);
+  });
+
+  test('attaches the trace ID of the request as an exemplar', async () => {
+    const traceId = '0af7651916cd43dd8448eb211c80319c';
+    jest.resetModules();
+    const api = require('@opentelemetry/api');
+    // Pretend the request runs inside a traced span, as it does with the SDK loaded.
+    jest.spyOn(api.trace, 'getActiveSpan').mockReturnValue(
+      api.trace.wrapSpanContext({ traceId, spanId: 'b7ad6b7169203331', traceFlags: 1 }),
+    );
+    const tracedApp = require('../src/app');
+
+    await request(tracedApp).get('/add/2/3').expect(200);
+    const res = await request(tracedApp).get('/metrics');
+
+    expect(res.text).toMatch(
+      new RegExp(`^http_requests_total\\{method="GET",route="/add/:a/:b",status_code="200"\\} 1 # \\{trace_id="${traceId}"\\}`, 'm'),
+    );
+    expect(res.text).toMatch(
+      new RegExp(`^http_request_duration_seconds_bucket\\{le="[^"]+",method="GET",route="/add/:a/:b"\\} 1 # \\{trace_id="${traceId}"\\}`, 'm'),
+    );
+  });
+
+  test('records no exemplar when there is no active trace', async () => {
+    await request(app).get('/add/2/3').expect(200);
+    const res = await request(app).get('/metrics');
+
+    expect(res.text).toMatch(/^http_requests_total\{method="GET",route="\/add\/:a\/:b",status_code="200"\} 1$/m);
+    expect(res.text).not.toContain(' # {');
   });
 
   test('counts requests by route and status and records duration', async () => {
@@ -61,6 +93,15 @@ describe('application metrics', () => {
 
     expect(res.text).not.toMatch(/^http_requests_total\{/m);
     expect(res.text).not.toMatch(/^http_request_duration_seconds_count\{/m);
+  });
+
+  test('does not count health checks as application requests', async () => {
+    await request(app).get('/health').expect(200);
+    await request(app).get('/add/2/3').expect(200);
+    const res = await request(app).get('/metrics');
+
+    expect(res.text).not.toContain('route="/health"');
+    expect(res.text).toContain('http_requests_total{method="GET",route="/add/:a/:b",status_code="200"} 1');
   });
 
   test('does not expose the alert test endpoint by default', async () => {
