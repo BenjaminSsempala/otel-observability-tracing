@@ -2,7 +2,8 @@ const express = require('express');
 
 const app = express();
 const client = require('@prometheus-io/client');
-const { trace, isSpanContextValid } = require('@opentelemetry/api');
+const { context, trace, isSpanContextValid } = require('@opentelemetry/api');
+const { logger } = require('./logger');
 
 // OpenMetrics format, because the older Prometheus text format cannot carry
 // exemplars (the trace ID attached to a sample).
@@ -51,7 +52,43 @@ function traceExemplar() {
 // them would inflate the request rate and hide the real error rate.
 const UNCOUNTED_PATHS = new Set(['/metrics', '/health']);
 
-app.use((req, res, next) => {
+// The route pattern that handled the request, e.g. "/add/:a/:b". Using the
+// pattern, not the path, keeps label values few. Only known once a route ran.
+function routeOf(req) {
+  return req.route?.path ? `${req.baseUrl}${req.route.path}` : 'unmatched';
+}
+
+// One JSON log line per request. Only the fields listed here are logged: no
+// headers (cookies, Authorization) and no query string (may carry tokens).
+app.use(function logRequest(req, res, next) {
+  if (UNCOUNTED_PATHS.has(req.path)) {
+    return next();
+  }
+
+  // Save the request's trace context now: the pino instrumentation adds
+  // trace_id and span_id from the active context, which may not be set
+  // inside the 'finish' callback.
+  const requestContext = context.active();
+  const start = performance.now();
+
+  res.on('finish', () => {
+    const fields = {
+      method: req.method,
+      route: routeOf(req),
+      path: req.path,
+      status_code: res.statusCode,
+      duration_ms: Math.round((performance.now() - start) * 10) / 10,
+    };
+    let level = 'info';
+    if (res.statusCode >= 500) level = 'error';
+    else if (res.statusCode >= 400) level = 'warn';
+
+    context.with(requestContext, () => logger[level](fields, 'request completed'));
+  });
+  next();
+});
+
+app.use(function recordMetrics(req, res, next) {
   if (UNCOUNTED_PATHS.has(req.path)) {
     return next();
   }
@@ -62,13 +99,9 @@ app.use((req, res, next) => {
   const end = httpDuration.startTimer({}, exemplarLabels);
 
   res.on('finish', () => {
-    const route = req.route?.path
-      ? `${req.baseUrl}${req.route.path}`
-      : 'unmatched';
-
     const labels = {
       method: req.method,
-      route,
+      route: routeOf(req),
       status_code: String(res.statusCode),
     };
 
@@ -80,7 +113,7 @@ app.use((req, res, next) => {
 
     end({
       method: req.method,
-      route,
+      route: labels.route,
     });
   });
 
@@ -133,7 +166,7 @@ app.get('/add/:a/:b', async (req, res) => {
     res.json({ result, even: facts.even, prime: facts.prime });
   } catch (err) {
     // Downstream down, slow or failing: report a bad gateway (counts as a 5xx error).
-    console.error(`downstream call failed: ${err.message}`);
+    logger.error({ err }, 'downstream call failed');
     res.status(502).json({ error: 'downstream service unavailable' });
   }
 });

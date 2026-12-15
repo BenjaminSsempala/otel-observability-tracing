@@ -16,7 +16,8 @@
     "@opentelemetry/auto-instrumentations-node": "^0.84.1",
     "@opentelemetry/sdk-node": "^0.302.0",
     "@prometheus-io/client": "^0.16.1",
-    "express": "^4.22.3"
+    "express": "^4.22.3",
+    "pino": "^10.4.0"
   },
   "devDependencies": {
     "jest": "^29.7.0",

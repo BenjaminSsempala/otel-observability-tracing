@@ -22,10 +22,14 @@ const sdk = new NodeSDK({
 
 sdk.start();
 
+// Required only after sdk.start(): the pino instrumentation patches pino when it
+// is first loaded, so loading it earlier would leave trace_id out of the logs.
+const { logger } = require('./logger');
+
 // Spans are sent in batches; flush the last batch before the process exits.
 const shutdown = () => {
   sdk.shutdown()
-    .catch((err) => console.error('Error shutting down tracing', err))
+    .catch((err) => logger.error({ err }, 'error shutting down tracing'))
     .finally(() => process.exit(0));
 };
 process.on('SIGTERM', shutdown);

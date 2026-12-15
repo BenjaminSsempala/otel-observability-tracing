@@ -1,9 +1,8 @@
 const express = require('express');
+const { context } = require('@opentelemetry/api');
+const { logger } = require('./logger');
 
 const app = express();
-
-// Don't advertise the framework in every response.
-app.disable('x-powered-by');
 
 // Largest number accepted. Checking for primes is a loop up to sqrt(n), so an
 // unbounded input would let a caller keep the CPU busy.
@@ -17,6 +16,45 @@ function isPrime(n) {
   }
   return true;
 }
+
+// Docker health checks are not user traffic.
+const UNLOGGED_PATHS = new Set(['/health']);
+
+// The route pattern that handled the request, e.g. "/describe/:n".
+// Only known once a route ran.
+function routeOf(req) {
+  return req.route?.path ? `${req.baseUrl}${req.route.path}` : 'unmatched';
+}
+
+// One JSON log line per request. Only the fields listed here are logged: no
+// headers (cookies, Authorization) and no query string (may carry tokens).
+app.use(function logRequest(req, res, next) {
+  if (UNLOGGED_PATHS.has(req.path)) {
+    return next();
+  }
+
+  // Save the request's trace context now: the pino instrumentation adds
+  // trace_id and span_id from the active context, which may not be set
+  // inside the 'finish' callback.
+  const requestContext = context.active();
+  const start = performance.now();
+
+  res.on('finish', () => {
+    const fields = {
+      method: req.method,
+      route: routeOf(req),
+      path: req.path,
+      status_code: res.statusCode,
+      duration_ms: Math.round((performance.now() - start) * 10) / 10,
+    };
+    let level = 'info';
+    if (res.statusCode >= 500) level = 'error';
+    else if (res.statusCode >= 400) level = 'warn';
+
+    context.with(requestContext, () => logger[level](fields, 'request completed'));
+  });
+  next();
+});
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
