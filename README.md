@@ -62,6 +62,8 @@ sleep 60 && docker compose stop downstream-service
 docker compose start downstream-service
 ```
 
+The outage gives real 502s, so no test-only error route is needed; the temporary `/__test/error` route was removed after testing.
+
 ## Following a symptom to its root cause
 
 1. On the dashboard, the error or p95 panel crosses its red threshold line.
@@ -70,6 +72,8 @@ docker compose start downstream-service
 4. In the Logs panel, a line's **View trace** link opens its trace the other way round.
 
 ## Version notes
+
+Exact versions captured from the running stack are in [evidence/tools/versions.txt](evidence/tools/versions.txt).
 
 - Jaeger 2.21+ removed its v1 HTTP API. Grafana's Jaeger data source runs with the experimental `jaegerEnableGrpcEndpoint` toggle so it uses `/api/v3`. Opening a trace works; searching traces from inside Grafana does not, so use the Jaeger UI for search.
 - `prom-client` is deprecated; the app uses its renamed successor `@prometheus-io/client`.

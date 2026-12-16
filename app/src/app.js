@@ -125,12 +125,6 @@ app.get('/metrics', async (req, res) => {
   res.end(await register.metrics());
 });
 
-if (process.env.ENABLE_TEST_ERROR_ROUTE === 'true') {
-  app.get('/__test/error', (req, res) => {
-    res.status(500).json({ error: 'Intentional error for alert testing' });
-  });
-}
-
 app.get('/', (req, res) => {
   res.json({ message: 'Hello from the CI/CD pipeline!', version: process.env.APP_VERSION || 'dev' });
 });

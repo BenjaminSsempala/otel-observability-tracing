@@ -1,0 +1,35 @@
+# Tool versions — captured 2026-12-16T15:34Z
+
+## Host
+Docker Engine 29.10.1
+Docker Compose version v5.8.1
+Host OS: Ubuntu 24.04.5 LTS, kernel 7.0.0-44-generic
+
+## Running containers (docker compose images)
+CONTAINER                                               REPOSITORY                                           TAG                 PLATFORM            IMAGE ID            SIZE                CREATED
+project-7-observability-tracing-alloy-1                 grafana/alloy                                        v1.23.0             linux/amd64         b209f37fad44        801MB               2 days ago
+project-7-observability-tracing-app-1                   project-7-observability-tracing-app                  latest              linux/amd64         853b11dc538c        335MB               2 days ago
+project-7-observability-tracing-docker-socket-proxy-1   tecnativa/docker-socket-proxy                        <none>              linux/amd64         0467aabfeed0        67MB                3 days ago
+project-7-observability-tracing-downstream-service-1    project-7-observability-tracing-downstream-service   latest              linux/amd64         306803325785        332MB               2 days ago
+project-7-observability-tracing-grafana-1               grafana/grafana                                      13.4.0              linux/amd64         0dcf4655bb13        2.02GB              8 days ago
+project-7-observability-tracing-jaeger-1                jaegertracing/jaeger                                 2.23.0              linux/amd64         3823829974cc        180MB               5 weeks ago
+project-7-observability-tracing-loki-1                  grafana/loki                                         3.7.11              linux/amd64         4c86f2ad5003        220MB               2 weeks ago
+project-7-observability-tracing-prometheus-1            prom/prometheus                                      v3.17.0             linux/amd64         a6f2ddb4d32d        401MB               5 days ago
+
+## Reported by each tool
+app Node: v22.23.5
+downstream Node: v22.23.5
+Jaeger: {"gitCommit":"d723f91447f29a345c288f37eb8d1ce7807bc0be","gitVersion":"v2.23.0","buildDate":"2026-11-04T16:02:09Z"}
+Prometheus: 3.17.0
+Loki: 3.7.11
+Grafana: 13.4.0
+Alloy: alloy, version v1.23.0 (branch: HEAD, revision: 79c9f9a)
+
+## Key npm packages (app, from app/package-lock.json)
+express 4.22.3
+pino 10.4.0
+@prometheus-io/client 0.16.1
+@opentelemetry/sdk-node 0.302.0
+@opentelemetry/auto-instrumentations-node 0.84.1
+@opentelemetry/instrumentation-pino 0.72.1
+@opentelemetry/exporter-trace-otlp-http 0.302.0

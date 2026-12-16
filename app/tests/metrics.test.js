@@ -2,11 +2,8 @@ const request = require('supertest');
 
 describe('application metrics', () => {
   let app;
-  let originalTestRouteSetting;
 
   beforeEach(() => {
-    originalTestRouteSetting = process.env.ENABLE_TEST_ERROR_ROUTE;
-    delete process.env.ENABLE_TEST_ERROR_ROUTE;
     jest.resetModules();
     // Stand-in for the downstream service so /add works without it running.
     jest.spyOn(global, 'fetch').mockResolvedValue({
@@ -21,8 +18,6 @@ describe('application metrics', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
-    if (originalTestRouteSetting === undefined) delete process.env.ENABLE_TEST_ERROR_ROUTE;
-    else process.env.ENABLE_TEST_ERROR_ROUTE = originalTestRouteSetting;
   });
 
   test('exposes metrics before any server errors without an error sample', async () => {
@@ -104,24 +99,7 @@ describe('application metrics', () => {
     expect(res.text).toContain('http_requests_total{method="GET",route="/add/:a/:b",status_code="200"} 1');
   });
 
-  test('does not expose the alert test endpoint by default', async () => {
+  test('the alert test route has been removed', async () => {
     await request(app).get('/__test/error').expect(404);
-  });
-
-  test('exposes a controlled server error when explicitly enabled', async () => {
-    const previous = process.env.ENABLE_TEST_ERROR_ROUTE;
-    try {
-      process.env.ENABLE_TEST_ERROR_ROUTE = 'true';
-      jest.resetModules();
-      const testApp = require('../src/app');
-
-      await request(testApp).get('/__test/error').expect(500);
-      const res = await request(testApp).get('/metrics');
-      expect(res.text).toContain('http_errors_total{method="GET",route="/__test/error",status_code="500"} 1');
-      expect(res.text).toContain('http_requests_total{method="GET",route="/__test/error",status_code="500"} 1');
-    } finally {
-      if (previous === undefined) delete process.env.ENABLE_TEST_ERROR_ROUTE;
-      else process.env.ENABLE_TEST_ERROR_ROUTE = previous;
-    }
   });
 });
