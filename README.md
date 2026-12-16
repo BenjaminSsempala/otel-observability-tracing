@@ -1,17 +1,94 @@
 # Project 7: Advanced observability and distributed tracing
 
-End-to-end observability for the containerized Node.js/Express app from Project 6: OpenTelemetry traces exported to Jaeger, RED metrics scraped by Prometheus, structured JSON logs carrying `trace_id` and `span_id`, and Grafana dashboards and alerts that link latency spikes to traces and logs.
+End-to-end observability for the containerized Node.js/Express app from Project 6. OpenTelemetry traces go to Jaeger, RED metrics are scraped by Prometheus, and JSON logs carrying `trace_id` and `span_id` are shipped to Loki. A Grafana dashboard links the three, so a latency or error spike can be followed to the exact trace and its log lines. The report is in [report/REPORT.md](report/REPORT.md) ([PDF](report/REPORT.pdf)).
+
+## Architecture
+
+![Architecture: the app and downstream-service send traces to Jaeger, Prometheus scrapes the app's metrics, Alloy collects both services' JSON logs into Loki, and Grafana queries all three stores](docs/architecture.png)
+
+Read it top to bottom: the services produce traces (blue), metrics (orange) and logs (green); Alloy collects the logs; Jaeger, Prometheus and Loki store them; Grafana queries all three and links a metric to its trace and logs. Alloy reads container logs through a read-only Docker socket proxy. The source is [docs/architecture.puml](docs/architecture.puml).
+
+| Service | Version | Role | Host address |
+|---|---|---|---|
+| `app` | Node.js 22, Express 4 | `/add/:a/:b`, `/health`, `/metrics` | `127.0.0.1:3000` |
+| `downstream-service` | Node.js 22, Express 4 | `/describe/:n`, called by the app | none |
+| Jaeger | 2.23.0 | Receives spans over OTLP/HTTP, stores traces in memory | UI `127.0.0.1:16686` |
+| Prometheus | 3.17.0 | Scrapes the app every 15 s, keeps exemplars, evaluates alerts | `127.0.0.1:9090` |
+| Loki | 3.7.11 | Stores logs, labelled by `service` and `level` | `127.0.0.1:3100` |
+| Alloy | 1.23.0 | Reads the two services' container logs and pushes them to Loki | none |
+| docker-socket-proxy | Tecnativa 3.4 (pinned digest) | Read-only Docker API for Alloy, on an internal network | none |
+| Grafana | 13.4.0 | Dashboard and links between metrics, logs and traces | `127.0.0.1:3001` |
+
+## Run it
+
+Requirements: Docker with Compose v2.
+
+```bash
+mkdir -p secrets && openssl rand -base64 24 | tr -d '\n' > secrets/grafana_admin_password && chmod 644 secrets/grafana_admin_password
+docker compose up -d --build
+```
+
+The password file is gitignored; Grafana reads it through `GF_SECURITY_ADMIN_PASSWORD__FILE`. Log in to Grafana at <http://localhost:3001> as `admin` and open **Dashboards → Project 7 - RED overview**.
+
+Unit tests:
+
+```bash
+cd app && npm ci && npm test
+cd downstream-service && npm ci && npm test
+```
+
+## Signals
+
+- **Traces:** [app/src/tracing.js](app/src/tracing.js) starts the OpenTelemetry Node SDK with auto-instrumentation (HTTP, Express, fetch, pino). The exporter is set by `OTEL_*` variables in [compose.yaml](compose.yaml). Jaeger's pipeline is in [jaeger/config.yaml](jaeger/config.yaml).
+- **Metrics:** `http_requests_total`, `http_errors_total` (5xx) and `http_request_duration_seconds` (buckets at 0.05, 0.1, 0.3, 0.5, 1, 2 and 5 s), labelled by method, route and status. Each sample carries the request's `trace_id` as an OpenMetrics exemplar. `/health` and `/metrics` are not counted. Scrape config: [prometheus/prometheus.yml](prometheus/prometheus.yml).
+- **Logs:** [app/src/logger.js](app/src/logger.js) writes one JSON line per event, plus one `request completed` line per request with method, route, path, status and duration. Headers and query strings are never logged. Pipeline: [alloy/config.alloy](alloy/config.alloy) → [loki/config.yaml](loki/config.yaml).
+- **Dashboard:** [grafana/dashboards/red-overview.json](grafana/dashboards/red-overview.json), provisioned with the data sources in [grafana/provisioning/](grafana/provisioning/).
+
+## Alerts
+
+[prometheus/rules/alerts.yml](prometheus/rules/alerts.yml), both sustained for 10 minutes:
+
+- **HighErrorRate:** more than 5% of requests return a 5xx over 5 minutes.
+- **HighLatencyP95:** p95 request time above 300 ms over 5 minutes.
+
+## Load and fault test
+
+[scripts/load-test.sh](scripts/load-test.sh) sends about 5 requests per second for a given number of minutes. The fault test runs it, stops `downstream-service` to simulate a dependency outage, waits for both alerts to fire, then starts the service again:
+
+```bash
+./scripts/load-test.sh 14 &
+sleep 60 && docker compose stop downstream-service
+# watch http://localhost:9090/alerts go Pending, then Firing after 10 minutes
+docker compose start downstream-service
+```
+
+## Following a symptom to its root cause
+
+1. On the dashboard, the error or p95 panel crosses its red threshold line.
+2. Hover an exemplar dot on the p95 panel and choose **Open in Jaeger UI** (or **Query with Jaeger**, then select **TraceID**).
+3. In the trace, the red spans show where it failed. On a span, **Logs for this trace** opens the matching Loki lines.
+4. In the Logs panel, a line's **View trace** link opens its trace the other way round.
+
+## Version notes
+
+- Jaeger 2.21+ removed its v1 HTTP API. Grafana's Jaeger data source runs with the experimental `jaegerEnableGrpcEndpoint` toggle so it uses `/api/v3`. Opening a trace works; searching traces from inside Grafana does not, so use the Jaeger UI for search.
+- `prom-client` is deprecated; the app uses its renamed successor `@prometheus-io/client`.
+- Promtail is gone; Grafana Alloy collects the logs.
+
+## Security
+
+- Every UI and API is bound to `127.0.0.1`; `downstream-service`, the OTLP port and Alloy are not published at all.
+- Containers run as non-root where the image allows, with read-only filesystems and `no-new-privileges`.
+- Alloy never gets the Docker socket: the socket proxy allows only GET requests for containers and networks, on an internal network shared only with Alloy.
+- Grafana: admin password from a secret file, sign-up and anonymous access off, usage reporting off.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `app/` | Instrumented Express app, tests and Dockerfile |
-| `otel/` | OpenTelemetry configuration |
-| `prometheus/` | `prometheus.yml` and alert rules |
-| `grafana/` | Dashboard JSON and provisioning (datasources, dashboards, alerting) |
-| `jaeger/` | Jaeger setup |
+| `app/`, `downstream-service/` | The two services, their tests and Dockerfiles |
+| `jaeger/`, `prometheus/`, `loki/`, `alloy/`, `grafana/` | Configuration for each tool |
+| `scripts/load-test.sh` | Load generator for the fault test |
+| `docs/` | Architecture diagram (PlantUML source and PNG) |
 | `evidence/` | Screenshots and tool version output |
 | `report/` | Two-page report: symptom → trace → root cause |
-
-Setup and run instructions will be added as the lab progresses.
