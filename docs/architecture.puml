@@ -1,71 +1,89 @@
 @startuml architecture
-' Project 7 architecture: how traces, metrics and logs flow from the services to Grafana.
+' Project 7 architecture: the Docker infrastructure and how traces, metrics and logs reach Grafana.
 ' Render: docker run --rm -e PLANTUML_LIMIT_SIZE=8192 -v "$PWD/docs:/data" plantuml/plantuml:1.2026.10 -tpng /data/architecture.puml
 !pragma layout smetana
 skinparam defaultFontName Helvetica
-skinparam defaultFontSize 16
+skinparam defaultFontSize 15
 skinparam titleFontSize 24
 skinparam dpi 120
 skinparam shadowing false
 skinparam roundCorner 12
-skinparam nodesep 60
-skinparam ranksep 70
+skinparam nodesep 45
+skinparam ranksep 60
 skinparam ArrowThickness 2.2
-skinparam ArrowFontSize 15
+skinparam ArrowFontSize 14
 skinparam rectangle {
   BorderColor #555555
   BackgroundColor #FFFFFF
 }
-skinparam package {
-  BorderColor #999999
-  FontSize 18
+skinparam node {
+  BorderColor #444444
+  FontSize 17
+}
+skinparam database {
+  BorderColor #555555
 }
 
-title Project 7 · How traces, metrics and logs reach Grafana
+title Project 7 · Infrastructure and how traces, metrics and logs reach Grafana
 
 actor "You\n(browser)" as you
 
-package "1. Services" #F7F7F7 {
-  rectangle "**app**\n/add/:a/:b" as app
-  rectangle "**downstream-service**\n/describe/:n" as down
+node "Host machine · Docker Engine · Docker Compose project" as host #FAFAFA {
+
+  rectangle "compose network: default  (containers reach each other by service name)" as net #F2F6FA {
+
+    rectangle "1. Services" as svc #FFFFFF {
+      rectangle "**app**  :3000\nNode 22 · Express\n/add  /health  /metrics" as app
+      rectangle "**downstream-service**  :4000\nNode 22 · Express\n/describe/:n\n(not published)" as down
+    }
+
+    rectangle "2. Collect" as col #FFFFFF {
+      rectangle "**Alloy** 1.23.0\nalso on docker-api\nvolume: alloy-data" as alloy
+    }
+
+    rectangle "3. Store" as store #FFFFFF {
+      rectangle "**Jaeger** 2.23.0\nOTLP :4318 · UI 127.0.0.1:16686\ntraces in memory" as jaeger #E3F0FF
+      rectangle "**Prometheus** 3.17.0  :9090\nmetrics + alert rules\nvolume: prometheus-data" as prom #FFF1DC
+      rectangle "**Loki** 3.7.11  :3100\nlogs\nvolume: loki-data" as loki #E5F6E5
+    }
+
+    rectangle "4. View" as view #FFFFFF {
+      rectangle "**Grafana** 13.4.0  :3000\nRED dashboard\nlinks metric → trace → logs\nvolume: grafana-data" as grafana
+    }
+  }
+
+  rectangle "network: docker-api  (internal, no route out)" as apinet #FBF3F3 {
+    rectangle "**docker-socket-proxy**\nGET only: containers, logs" as proxy
+  }
+
+  rectangle "**Docker daemon**\nkeeps each container's stdout" as docker #EEEEEE
 }
 
-package "2. Collect" #F7F7F7 {
-  rectangle "**Alloy**\nreads container logs\n(via read-only Docker\nsocket proxy)" as alloy
-}
+app -[#333333]right-> down : HTTP\n(2 s timeout)
 
-package "3. Store" #F7F7F7 {
-  rectangle "**Jaeger**\ntraces" as jaeger #E3F0FF
-  rectangle "**Prometheus**\nmetrics + alert rules" as prom #FFF1DC
-  rectangle "**Loki**\nlogs" as loki #E5F6E5
-}
-
-package "4. View" #F7F7F7 {
-  rectangle "**Grafana**\nRED dashboard\nlinks metric → trace → logs" as grafana
-}
-
-app -[#333333]right-> down : calls\n(2 s timeout)
-
-app -[#1F6FD1]-> jaeger : traces
+app -[#1F6FD1]-> jaeger : traces (OTLP/HTTP)
 down -[#1F6FD1]-> jaeger : traces
 
-app -[#E08A00]-> prom : /metrics\n(scraped every 15 s)
+app -[#E08A00]-> prom : /metrics scraped\nevery 15 s
 
-app -[#2E9B3A]-> alloy : JSON logs
-down -[#2E9B3A]-> alloy : JSON logs
-alloy -[#2E9B3A]-> loki : logs
+app -[#2E9B3A,dashed]-> docker : JSON logs (stdout)
+down -[#2E9B3A,dashed]-> docker
+docker -[#2E9B3A]-> proxy : unix socket
+proxy -[#2E9B3A]-> alloy : read logs
+alloy -[#2E9B3A]-> loki : push logs
 
 jaeger -[#888888,dashed]-> grafana
 prom -[#888888,dashed]-> grafana
 loki -[#888888,dashed]-> grafana
 
-grafana -[#888888]-> you : dashboard on\nlocalhost:3001
+
+grafana -[#888888]-> you : 127.0.0.1:3001
 
 legend bottom
   |= Line |= Meaning |
-  |<#1F6FD1>   | traces (OTLP) |
+  |<#1F6FD1>   | traces |
   |<#E08A00>   | metrics (Prometheus pulls) |
   |<#2E9B3A>   | logs (JSON with trace_id) |
-  |<#888888>   | Grafana queries the stores |
+  |<#888888>   | Grafana queries the stores · UIs reached on 127.0.0.1 only |
 endlegend
 @enduml

@@ -6,7 +6,7 @@ End-to-end observability for the containerized Node.js/Express app from Project 
 
 ![Architecture: the app and downstream-service send traces to Jaeger, Prometheus scrapes the app's metrics, Alloy collects both services' JSON logs into Loki, and Grafana queries all three stores](docs/architecture.png)
 
-Read it top to bottom: the services produce traces (blue), metrics (orange) and logs (green); Alloy collects the logs; Jaeger, Prometheus and Loki store them; Grafana queries all three and links a metric to its trace and logs. Alloy reads container logs through a read-only Docker socket proxy. The source is [docs/architecture.puml](docs/architecture.puml).
+Read it top to bottom: everything runs as one Docker Compose project on the host. The services produce traces (blue), metrics (orange) and logs (green). Logs go to stdout, the Docker daemon keeps them, and Alloy reads them through a GET-only socket proxy on an internal network, then pushes them to Loki. Jaeger, Prometheus and Loki store the signals; Grafana queries all three. Only Grafana, Jaeger, Prometheus, Loki and the app are published, and only on 127.0.0.1. The source is [docs/architecture.puml](docs/architecture.puml).
 
 | Service | Version | Role | Host address |
 |---|---|---|---|
