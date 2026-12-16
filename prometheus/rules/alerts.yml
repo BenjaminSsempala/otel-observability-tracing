@@ -1,0 +1,23 @@
+# Alerts on the app's RED metrics; each must hold for 10 minutes before it fires.
+groups:
+  - name: red-alerts
+    rules:
+      # more than 5% of requests return a 5xx error
+      - alert: HighErrorRate
+        expr: sum(rate(http_errors_total[5m])) / sum(rate(http_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Error rate above 5%"
+          description: "{{ $value | humanizePercentage }} of requests failed with a 5xx over the last 5 minutes."
+
+      # 95th percentile request time above 300 ms
+      - alert: HighLatencyP95
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 0.3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 latency above 300 ms"
+          description: "p95 request time is {{ $value | humanizeDuration }} over the last 5 minutes."
