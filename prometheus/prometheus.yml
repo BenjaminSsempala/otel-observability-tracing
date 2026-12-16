@@ -1,0 +1,13 @@
+# Prometheus: collect the app's RED metrics.
+
+# how often to scrape targets and evaluate rules
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+# scrape the app's /metrics page over the compose network
+scrape_configs:
+  - job_name: app
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["app:3000"]

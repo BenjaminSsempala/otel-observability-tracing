@@ -120,9 +120,36 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  prometheus:
+    # metrics store; exemplar-storage keeps the trace IDs attached to metrics
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --enable-feature=exemplar-storage
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      # this machine only
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - app
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
 volumes:
   loki-data:
   alloy-data:
+  prometheus-data:
 
 networks:
   # only Alloy and the proxy; no route out
