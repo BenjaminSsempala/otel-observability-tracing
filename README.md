@@ -23,6 +23,8 @@ This is a UML deployment diagram: devices, the Docker execution environment, the
 
 Requirements: Docker with Compose v2.
 
+Quick start: `./scripts/setup.sh` creates the password file if needed, starts the stack, waits for the health checks and prints the links. Or step by step:
+
 ```bash
 mkdir -p secrets && openssl rand -base64 24 | tr -d '\n' > secrets/grafana_admin_password && chmod 644 secrets/grafana_admin_password
 docker compose up -d --build
