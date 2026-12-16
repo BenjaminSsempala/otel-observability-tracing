@@ -38,7 +38,6 @@ services:
     restart: unless-stopped
 
   jaeger:
-    # pinned version, not latest (2.23.0 = current release, Nov 2026)
     image: jaegertracing/jaeger:2.23.0
     command: ["--config", "/etc/jaeger/config.yaml"]
     volumes:
@@ -60,3 +59,72 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+
+  loki:
+    # log store
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./loki/config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    ports:
+      # this machine only
+      - "127.0.0.1:3100:3100"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+
+  docker-socket-proxy:
+    # read-only Docker API for Alloy, so Alloy never gets the Docker socket
+    image: tecnativa/docker-socket-proxy:3.4@sha256:0467aabfeed03217eda01a041ac7b207d764370658c6f3e1d48a08cbe2d8204d
+    # read-only access: list containers and networks, read logs
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      EVENTS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-api
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  alloy:
+    # collects container logs and sends them to Loki
+    image: grafana/alloy:v1.23.0
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
+    # the image's non-root alloy user
+    user: "473:473"
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy/data
+    networks:
+      - default
+      - docker-api
+    depends_on:
+      - docker-socket-proxy
+      - loki
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  loki-data:
+  alloy-data:
+
+networks:
+  # only Alloy and the proxy; no route out
+  docker-api:
+    internal: true

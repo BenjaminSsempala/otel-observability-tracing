@@ -1,0 +1,57 @@
+// Ship the JSON logs of app and downstream-service to Loki.
+
+// Find this compose project's containers through the socket proxy.
+discovery.docker "containers" {
+	host = "tcp://docker-socket-proxy:2375"
+
+	filter {
+		name   = "label"
+		values = ["com.docker.compose.project=project-7-observability-tracing"]
+	}
+}
+
+// Keep only the two services.
+discovery.relabel "services" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		regex         = "app|downstream-service"
+		action        = "keep"
+	}
+}
+
+// Read their log output.
+loki.source.docker "services" {
+	host       = "tcp://docker-socket-proxy:2375"
+	targets    = discovery.relabel.services.output
+	labels     = {}
+	forward_to = [loki.process.json.receiver]
+}
+
+// Parse each JSON line and label it by service and level.
+loki.process "json" {
+	stage.json {
+		expressions = {
+			level   = "",
+			service = "",
+		}
+	}
+
+	// trace_id stays in the line: as a label it would create a stream per request
+	stage.labels {
+		values = {
+			level   = "",
+			service = "",
+		}
+	}
+
+	forward_to = [loki.write.loki.receiver]
+}
+
+// Send to Loki.
+loki.write "loki" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}
