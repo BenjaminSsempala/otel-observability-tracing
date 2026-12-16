@@ -6,7 +6,7 @@ End-to-end observability for the containerized Node.js/Express app from Project 
 
 ![Architecture: the app and downstream-service send traces to Jaeger, Prometheus scrapes the app's metrics, Alloy collects both services' JSON logs into Loki, and Grafana queries all three stores](docs/architecture.png)
 
-Read it top to bottom: everything runs as one Docker Compose project on the host. The services produce traces (blue), metrics (orange) and logs (green). Logs go to stdout, the Docker daemon keeps them, and Alloy reads them through a GET-only socket proxy on an internal network, then pushes them to Loki. Jaeger, Prometheus and Loki store the signals; Grafana queries all three. Only Grafana, Jaeger, Prometheus, Loki and the app are published, and only on 127.0.0.1. The source is [docs/architecture.puml](docs/architecture.puml).
+This is a UML deployment diagram: devices, the Docker execution environment, the two networks and the containers on them. Everything runs as one Docker Compose project on the host. The services produce traces (blue), metrics (orange) and logs (green). Logs go to stdout, the Docker daemon keeps them, and Alloy reads them through a GET-only socket proxy on an internal network, then pushes them to Loki. Jaeger, Prometheus and Loki store the signals; Grafana queries all three. Only Grafana, Jaeger, Prometheus, Loki and the app are published, and only on 127.0.0.1. The source is [docs/architecture.puml](docs/architecture.puml).
 
 | Service | Version | Role | Host address |
 |---|---|---|---|
@@ -70,14 +70,6 @@ The outage gives real 502s, so no test-only error route is needed; the temporary
 2. Hover an exemplar dot on the p95 panel and choose **Open in Jaeger UI** (or **Query with Jaeger**, then select **TraceID**).
 3. In the trace, the red spans show where it failed. On a span, **Logs for this trace** opens the matching Loki lines.
 4. In the Logs panel, a line's **View trace** link opens its trace the other way round.
-
-## Version notes
-
-Exact versions captured from the running stack are in [evidence/tools/versions.txt](evidence/tools/versions.txt).
-
-- Jaeger 2.21+ removed its v1 HTTP API. Grafana's Jaeger data source runs with the experimental `jaegerEnableGrpcEndpoint` toggle so it uses `/api/v3`. Opening a trace works; searching traces from inside Grafana does not, so use the Jaeger UI for search.
-- `prom-client` is deprecated; the app uses its renamed successor `@prometheus-io/client`.
-- Promtail is gone; Grafana Alloy collects the logs.
 
 ## Security
 
