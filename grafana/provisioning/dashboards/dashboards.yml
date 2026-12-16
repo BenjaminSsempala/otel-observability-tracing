@@ -1,0 +1,11 @@
+# Load every dashboard JSON file from /etc/grafana/dashboards.
+apiVersion: 1
+
+providers:
+  - name: project7
+    type: file
+    # the JSON file in the repo is the source of truth; no edits or deletes from the UI
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

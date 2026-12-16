@@ -146,12 +146,52 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  grafana:
+    # dashboards over Prometheus, Loki and Jaeger
+    image: grafana/grafana:13.4.0
+    environment:
+      # admin password read from a gitignored file
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_FEATURE_TOGGLES_ENABLE: jaegerEnableGrpcEndpoint
+    secrets:
+      - grafana_admin_password
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+      - loki
+      - jaeger
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
 volumes:
   loki-data:
   alloy-data:
   prometheus-data:
+  grafana-data:
 
 networks:
   # only Alloy and the proxy; no route out
   docker-api:
     internal: true
+
+secrets:
+  grafana_admin_password:
+    file: ./secrets/grafana_admin_password
