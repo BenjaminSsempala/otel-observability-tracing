@@ -1,12 +1,22 @@
-# Project 7: Advanced observability and distributed tracing
+# OpenTelemetry Observability and Distributed Tracing
 
-End-to-end observability for the containerized Node.js/Express app from Project 6. OpenTelemetry traces go to Jaeger, RED metrics are scraped by Prometheus, and JSON logs carrying `trace_id` and `span_id` are shipped to Loki. A Grafana dashboard links the three, so a latency or error spike can be followed to the exact trace and its log lines. The report is in [report/REPORT.md](report/REPORT.md) ([PDF](report/REPORT.pdf)).
+An observability stack for a two-service Node.js/Express app: OpenTelemetry traces go to Jaeger, RED metrics are scraped by Prometheus, and JSON logs carrying `trace_id` and `span_id` are shipped to Loki. A Grafana dashboard links the three, so a latency or error spike can be followed to the exact trace and its log lines.
 
-## Architecture
+**Stack:** OpenTelemetry · Jaeger · Prometheus · Loki · Grafana Alloy · Grafana · Docker Compose · Node.js
 
 ![Architecture: the app and downstream-service send traces to Jaeger, Prometheus scrapes the app's metrics, Alloy collects both services' JSON logs into Loki, and Grafana queries all three stores](docs/architecture.png)
 
-This is a UML deployment diagram: devices, the Docker execution environment, the two networks and the containers on them. Everything runs as one Docker Compose project on the host. The services produce traces (blue), metrics (orange) and logs (green). Logs go to stdout, the Docker daemon keeps them, and Alloy reads them through a GET-only socket proxy on an internal network, then pushes them to Loki. Jaeger, Prometheus and Loki store the signals; Grafana queries all three. Only Grafana, Jaeger, Prometheus, Loki and the app are published, and only on 127.0.0.1. The source is [docs/architecture.puml](docs/architecture.puml).
+## Highlights
+
+- Followed a real outage from symptom to root cause: stopping `downstream-service` pushed the error rate to 100%, both alerts fired, and the trace and its Loki log lines showed every request waiting the full 2-second timeout before returning 502 ([report](report/REPORT.md), `evidence/correlation/`).
+- Metrics, traces and logs are linked in Grafana: exemplar dots on the p95 panel open the trace, a span opens the logs for its `trace_id`, and a log line opens its trace.
+- Two alert rules (error rate above 5%, p95 above 300 ms) were each sustained for 10 minutes before firing during the fault test, and returned to inactive after recovery (`evidence/alerts/`).
+- Found and fixed a metrics distortion: Docker health checks made up 105 of 113 counted requests and would have reported a 25% error rate as 1.8%, so `/health` and `/metrics` are excluded.
+- Hardened the stack: UIs bound to `127.0.0.1`, read-only containers with `no-new-privileges`, and Alloy reads logs through a GET-only Docker socket proxy instead of the Docker socket.
+
+## How it works
+
+Everything runs as one Docker Compose project on the host. The services produce traces, metrics and logs. Logs go to stdout, the Docker daemon keeps them, and Alloy reads them through the socket proxy on an internal network, then pushes them to Loki. Jaeger, Prometheus and Loki store the signals; Grafana queries all three. Only Grafana, Jaeger, Prometheus, Loki and the app are published, and only on 127.0.0.1. The diagram source is [docs/architecture.puml](docs/architecture.puml).
 
 | Service | Version | Role | Host address |
 |---|---|---|---|
@@ -80,13 +90,25 @@ The outage gives real 502s, so no test-only error route is needed; the temporary
 - Alloy never gets the Docker socket: the socket proxy allows only GET requests for containers and networks, on an internal network shared only with Alloy.
 - Grafana: admin password from a secret file, sign-up and anonymous access off, usage reporting off.
 
+## Design decisions and trade-offs
+
+- **2-second timeout on the downstream call:** it caps how long a request can hang, but it also sets the latency during an outage. The traces show the fetch and `tcp.connect` spans running on after their parent, up to 10.47 s, because aborting `fetch` does not cancel the connection attempt; under a long outage these pile up.
+- **Only `service` and `level` as Loki labels:** `trace_id` stays in the log line, because a label per request would create a stream per request.
+- **10-minute `for` on alerts:** a freshly started Prometheus under-counts (`rate()` misses a series' first value; one test showed 50% errors for 1 failure in 12 requests), so the longer window avoids alerting on that noise.
+- **Histogram bucket at 0.3 s:** the p95 threshold is measured exactly. Failed requests took 2.0 s, but the p95 panel showed 4.85 s because `histogram_quantile` interpolates inside the 2-5 s bucket; the exemplars sit at the true 2.0 s.
+- **Jaeger 2.23.0 with Grafana's experimental gRPC toggle:** Jaeger removed its v1 HTTP API, so Grafana uses `/api/v3` through `jaegerEnableGrpcEndpoint`. Opening a trace by ID works; searching traces from Grafana does not, so search uses the Jaeger UI.
+- **Single-host, local storage:** Jaeger keeps traces in memory, so a restart loses them, and the stack cannot alert on its own host failing. A production setup would need a persistent trace backend, object storage and replication for Loki, and authentication in front of the UIs.
+
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | `app/`, `downstream-service/` | The two services, their tests and Dockerfiles |
 | `jaeger/`, `prometheus/`, `loki/`, `alloy/`, `grafana/` | Configuration for each tool |
-| `scripts/load-test.sh` | Load generator for the fault test |
+| `scripts/` | `setup.sh` quick start and `load-test.sh` load generator |
 | `docs/` | Architecture diagram (PlantUML source and PNG) |
 | `evidence/` | Screenshots and tool version output |
-| `report/` | Two-page report: symptom → trace → root cause |
+| `report/` | [Report](report/REPORT.md) ([PDF](report/REPORT.pdf)): symptom, trace, root cause |
+
+---
+Built during the AmaliTech DevOps programme.
